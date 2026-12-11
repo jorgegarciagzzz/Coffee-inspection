@@ -2,12 +2,14 @@
 who wants to compare coffee shops based on their health inspection results and identify 
 their location
 Group 5 """
-import altair as alt
+
 import datetime
 from pathlib import Path
 import streamlit as st
 import pandas as pd
+import altair as alt
 import pydeck as pdk
+
 # Folder that holds this app. Files the app reads and writes are found from
 # here, so the app works no matter which folder it is started from.
 APP_FOLDER = Path(__file__).parent
@@ -16,7 +18,7 @@ APP_FOLDER = Path(__file__).parent
 def load_data():
     df = pd.read_csv(APP_FOLDER / "manhattan_coffee_shop_violations.csv")
 
-    # STR_CLEAN
+    # [STR_CLEAN] IDENTIFY & EXPLAIN 
     df.columns = [col.strip().lower() for col in df.columns]
 
     df["dba_clean"] = (
@@ -64,7 +66,7 @@ def get_latest_inspections(df):
     # Step 3: Return a table with one row per shop, unlike the AI version, which kept all rows from each shop's latest date.
     return one_per_shop
 
-
+#[REUSE_FUNC] AUGMENT
 def clean_zip(value):
     """Turn one ZIP code into a 5-character string, or None if it is missing.
 
@@ -209,6 +211,73 @@ if matches:
 else:
     st.info(f"No shops with grade {grade} in {describe_area(zips)}.")
 
+# Chart 2: donut chart of every shop's latest grade in the selected area.
+# The grade picked above is highlighted; the other slices are faded.
+GRADE_LABELS = {
+    "A": "A",
+    "B": "B",
+    "C": "C",
+    "N": "N (not yet graded)",
+    "Z": "Z (grade pending)",
+    "P": "P (pending, reopened)",
+    "NAN": "No grade",
+}
+GRADE_COLORS = {
+    "A": "#2E7D32",
+    "B": "#F9A825",
+    "C": "#C62828",
+    "N": "#78909C",
+    "Z": "#5C6BC0",
+    "P": "#8D6E63",
+    "NAN": "#BDBDBD",
+}
+
+area_shops = filter_by_zip(latest_df, selected_zipcodes)
+grade_counts = area_shops["grade_clean"].value_counts().rename_axis("grade").reset_index(name="shops")
+
+if not grade_counts.empty:
+    grade_counts["label"] = grade_counts["grade"].map(GRADE_LABELS).fillna(grade_counts["grade"])
+    grade_counts["share"] = grade_counts["shops"] / grade_counts["shops"].sum()
+    grade_counts = grade_counts.sort_values("grade")
+
+    grade_chart = (
+        alt.Chart(
+            grade_counts,
+            title=alt.Title(
+                f"Latest grade of every shop in {describe_area(selected_zipcodes)}",
+                subtitle=f"Grade {selected_grade} is highlighted",
+            ),
+        )
+        .mark_arc(innerRadius=70, stroke="white", strokeWidth=2)
+        .encode(
+            theta=alt.Theta("shops:Q"),
+            order=alt.Order("grade:N"),
+            color=alt.Color(
+                "label:N",
+                title="Latest grade",
+                sort=grade_counts["label"].tolist(),
+                scale=alt.Scale(
+                    domain=grade_counts["label"].tolist(),
+                    range=[GRADE_COLORS.get(g, "#BDBDBD") for g in grade_counts["grade"]],
+                ),
+            ),
+            opacity=alt.condition(
+                alt.datum.grade == selected_grade, alt.value(1.0), alt.value(0.35)
+            ),
+            tooltip=[
+                alt.Tooltip("label:N", title="Grade"),
+                alt.Tooltip("shops:Q", title="Shops"),
+                alt.Tooltip("share:Q", title="Share of shops", format=".0%"),
+            ],
+        )
+        .properties(height=320)
+    )
+    st.altair_chart(
+        grade_chart,
+        alt=f"Share of shops by latest grade in {describe_area(selected_zipcodes)}",
+    )
+
+#[FILE_IO] REVISE / REWRITE:
 SAVED_FILE = APP_FOLDER / "saved_shops.csv"
 SAVED_COLUMNS = ["camis", "dba_clean", "address", "zipcode", "saved_on"]
 
@@ -395,12 +464,50 @@ violation_counts = (
     question2_df["critical_flag"]
     .value_counts()
 )
-chart_data = violation_counts.rename_axis("Violation type").reset_index(name="Inspections")
-st.altair_chart(alt.Chart(chart_data, title=f"Violations by Type in {describe_area(selected_zipcodes).title()}").mark_bar().encode(
-    x=alt.X("Violation type:N", title="Violation type", axis=alt.Axis(labelAngle=0)), y=alt.Y("Inspections:Q", title="Number of violations"),
-    color=alt.Color("Violation type:N", scale=alt.Scale(scheme="set1"), legend=alt.Legend(title="Violation type")),
-    tooltip=["Violation type", "Inspections"]), width="stretch")
-st.dataframe(chart_data, hide_index=True)
+
+# Chart 1: bar chart of violations by type, one fixed color per type.
+TYPE_COLORS = {
+    "Critical": "#C62828",
+    "Not Critical": "#F9A825",
+    "Not Applicable": "#90A4AE",
+}
+
+counts_df = violation_counts.rename_axis("violation_type").reset_index(name="violations")
+
+if not counts_df.empty:
+    violation_chart = (
+        alt.Chart(
+            counts_df,
+            title=alt.Title(
+                f"Violations by type in {describe_area(selected_zipcodes)}",
+                subtitle="Count of every violation cited in coffee shop inspections",
+            ),
+        )
+        .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+        .encode(
+            x=alt.X("violation_type:N", title="Violation type", sort="-y",
+                    axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("violations:Q", title="Number of violations"),
+            color=alt.Color(
+                "violation_type:N",
+                scale=alt.Scale(domain=list(TYPE_COLORS), range=list(TYPE_COLORS.values())),
+                legend=None,
+            ),
+            tooltip=[
+                alt.Tooltip("violation_type:N", title="Violation type"),
+                alt.Tooltip("violations:Q", title="Violations", format=","),
+            ],
+        )
+        .properties(height=320)
+    )
+    st.altair_chart(
+        violation_chart,
+        alt=f"Number of violations by type in {describe_area(selected_zipcodes)}",
+    )
+
+st.dataframe(
+    violation_counts.reset_index()
+)
 
 # Loop + Dictionary solution
 
@@ -451,37 +558,78 @@ if map_df.empty:
         f"{score_limit} or higher. Lower the score or pick other ZIP codes."
     )
 
-# Map: PyDeck, one dot per shop, colored by grade, with a tooltip.
-# Each grade gets a color as [red, green, blue, opacity]; any other grade is gray.
-GRADE_COLORS = {"A": [46, 160, 67, 200], "B": [230, 162, 60, 200], "C": [192, 57, 43, 200]}
+# PyDeck map: one dot per shop, colored by score range and sized by score,
+# with a tooltip that shows the shop's details on hover.
+map_points = map_df.dropna(subset=["latitude", "longitude"])
+# Some rows have 0, 0 as a location, which would put dots in the ocean.
+map_points = map_points[(map_points["latitude"] != 0) & (map_points["longitude"] != 0)].copy()
 
-points = map_df.dropna(subset=["latitude", "longitude"])
-points = points[(points["latitude"] != 0) & (points["longitude"] != 0)]
-# Only plain text and number columns go to the map (dates can't be sent).
-points = points[["dba_clean", "grade_clean", "score_clean", "latitude", "longitude"]].copy()
-points["color"] = points["grade_clean"].apply(lambda g: GRADE_COLORS.get(g, [127, 127, 127, 200]))
-points["grade_label"] = points["grade_clean"].where(points["grade_clean"].isin(GRADE_COLORS), "Not graded")
 
-if not points.empty:
-    st.pydeck_chart(pdk.Deck(
-        layers=[pdk.Layer(
-            "ScatterplotLayer",
-            data=points,
-            get_position=["longitude", "latitude"],
-            get_fill_color="color",
-            get_radius=45,
-            radius_min_pixels=4,
-            pickable=True,
-        )],
-        initial_view_state=pdk.ViewState(
-            latitude=points["latitude"].mean(),
-            longitude=points["longitude"].mean(),
-            zoom=12,
-        ),
-        tooltip={"html": "<b>{dba_clean}</b><br/>Grade: {grade_label}<br/>Score: {score_clean}"},
-    ))
-    st.caption("Dot color = latest grade: green A, orange B, red C, gray not graded. "
-               "Higher scores mean more violations. Hover over a dot for details.")
+def score_color(score):
+    """Color for one inspection score, using NYC's grade cutoffs (lower is better)."""
+    if score >= 28:
+        return [198, 40, 40, 210]    # 28 or more: C range (red)
+    if score >= 14:
+        return [249, 168, 37, 210]   # 14 to 27: B range (amber)
+    return [46, 125, 50, 210]        # 0 to 13: A range (green)
+
+
+if not map_points.empty:
+    map_points["address"] = (
+        map_points["building"].fillna("").astype(str).str.strip()
+        + " "
+        + map_points["street"].fillna("").astype(str).str.strip()
+    ).str.strip()
+    map_points["score"] = map_points["score_clean"].astype(int)
+    map_points["inspected"] = map_points["inspection_date"].dt.strftime("%Y-%m-%d").fillna("")
+    map_points["color"] = map_points["score"].apply(score_color)
+    map_points["radius"] = 30 + map_points["score"] * 2
+
+    shop_layer = pdk.Layer(
+        "ScatterplotLayer",
+        data=map_points[["dba_clean", "address", "grade_clean", "score", "inspected",
+                         "latitude", "longitude", "color", "radius"]],
+        get_position=["longitude", "latitude"],
+        get_fill_color="color",
+        get_radius="radius",
+        radius_min_pixels=4,
+        radius_max_pixels=20,
+        stroked=True,
+        get_line_color=[255, 255, 255],
+        line_width_min_pixels=1,
+        pickable=True,
+    )
+
+    # Zoom in on the chosen ZIP codes, or show all of Manhattan.
+    if selected_zipcodes:
+        view = pdk.ViewState(
+            latitude=map_points["latitude"].mean(),
+            longitude=map_points["longitude"].mean(),
+            zoom=13,
+        )
+    else:
+        view = pdk.ViewState(latitude=40.765, longitude=-73.975, zoom=11.2)
+
+    shop_map = pdk.Deck(
+        layers=[shop_layer],
+        initial_view_state=view,
+        map_style=pdk.map_styles.CARTO_LIGHT,
+        tooltip={
+            "html": "<b>{dba_clean}</b><br/>{address}<br/>"
+                    "Grade: {grade_clean} &middot; Score: {score}<br/>"
+                    "Inspected: {inspected}",
+        },
+    )
+    st.pydeck_chart(
+        shop_map,
+        alt=f"Map of shops in {describe_area(selected_zipcodes)} "
+            f"with an inspection score of {score_limit} or higher",
+    )
+    st.caption(
+        ":green[●] Score 0–13 (A range) · :orange[●] 14–27 (B range) · "
+        ":red[●] 28 or more (C range). Bigger dots mean higher (worse) scores. "
+        "Hover over a dot to see the shop."
+    )
 
 critical_count = 0
 for flag in df["critical_flag"]:
@@ -490,34 +638,7 @@ for flag in df["critical_flag"]:
 
 st.write(f"Critical Violations: {critical_count}")
 
-# Second chart: how the latest grades are spread across shops in the selected area.
-st.header("Grade Breakdown (in Selected Area)")
-
-grade_df = filter_by_zip(latest_df, selected_zipcodes)
-grade_counts = (
-    grade_df["grade_clean"]
-    .where(grade_df["grade_clean"].isin(["A", "B", "C"]), "Not graded")
-    .value_counts()
-    .rename_axis("Grade")
-    .reset_index(name="Shops")
-)
-
-if grade_counts.empty:
-    st.info(f"No shops in {describe_area(selected_zipcodes)}.")
-else:
-    grade_chart = alt.Chart(
-        grade_counts,
-        title=f"Latest Grade of Each Shop in {describe_area(selected_zipcodes).title()}",
-    ).mark_bar().encode(
-        x=alt.X("Grade:N", title="Latest grade", sort=["A", "B", "C", "Not graded"], axis=alt.Axis(labelAngle=0)),
-        y=alt.Y("Shops:Q", title="Number of shops"),
-        color=alt.Color(
-            "Grade:N",
-            scale=alt.Scale(domain=["A", "B", "C", "Not graded"], range=["#2ea043", "#e6a23c", "#c0392b", "#7f7f7f"]),
-            legend=alt.Legend(title="Grade"),
-        ),
-        tooltip=["Grade", "Shops"],
-    )
-    st.altair_chart(grade_chart, width="stretch")
-    st.caption("Each shop is counted once, using its latest inspection. "
-               "'Not graded' includes shops whose latest inspection had no letter grade.")
+#[DEPLOY] AUGMENT
+# The project files were added to a GitHUb repository then the app was hosted on a Streamlit Community Cloud.
+# The GitHub repository link is: https://github.com/jorgegarciagzzz/Coffee-inspection and
+# the website URL is: https://coffee-inspection-group5.streamlit.app/
