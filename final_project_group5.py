@@ -1,7 +1,28 @@
-""" This code creates an app for a Manhattan resident, student, or coffee enthusiast
-who wants to compare coffee shops based on their health inspection results and identify 
-their location
-Group 5 """
+"""
+Data: manhattan_coffee_shop_violations.csv, the Manhattan coffee and tea shops from the NYC
+      Department of Health "DOHMH New York City Restaurant Inspection Results" (NYC Open Data)
+URL: https://coffee-inspection-group5.streamlit.app/
+
+Description:
+This code creates an app for a Manhattan resident, student, or coffee enthusiast who wants
+to compare coffee shops based on their health inspection results and identify their location.
+A ZIP code filter in the sidebar controls the whole app. It answers three questions:
+  1. Which shops in the selected area have a given latest inspection grade? (table and donut chart)
+  2. How are violations split between critical and not critical? (bar chart)
+  3. Where are the shops with serious violations? (PyDeck map with a minimum score slider)
+Users can also save favorite shops to a CSV file, remove them, and download the list.
+
+LLMs used: ChatGPT / Codex (OpenAI) and Claude (Anthropic), for generating and debugging code.
+We reviewed, tested, and revised the AI code ourselves, as described in our skill comments
+and Development Log.
+
+References:
+  - Streamlit documentation: https://docs.streamlit.io
+  - Altair documentation: https://altair-viz.github.io
+  - pydeck documentation: https://deckgl.readthedocs.io
+  - NYC restaurant grading (score ranges for A, B, C): https://www.nyc.gov/site/doh/business/food-operators/letter-grading-for-restaurants.page
+  - Photos in images/: https://www.pinterest.com/
+"""
 
 import datetime
 from pathlib import Path
@@ -124,7 +145,27 @@ st.title("☕ Manhattan Coffee Shop Health Inspection Explorer")
 
 show_image("manhattan_skyline.jpg", "Lower Manhattan skyline at sunset, seen from the water")
 
-st.write("Explore Manhattan coffee shop inspection results.")
+first_date = df["inspection_date"].min().strftime("%B %Y")
+last_date = df["inspection_date"].max().strftime("%B %Y")
+
+st.write(
+    "Explore NYC health inspection results for Manhattan coffee and tea shops. "
+    "Pick ZIP codes in the sidebar to focus on one area; every section below "
+    "follows that choice. You can also save shops you want to keep an eye on."
+)
+
+with st.expander("How to read inspection results", icon=":material/info:"):
+    st.markdown(
+        f"""
+- **Scores:** inspectors add points for each violation they find, so a **lower score is better**.
+- **Grades:** an A means a score of 0–13, a B means 14–27, and a C means 28 or more.
+  **N** means the shop has not been graded yet, and **Z** or **P** means a grade is pending.
+- **Latest inspection:** each shop is shown with its most recent inspection. A shop may
+  have fixed problems since then, or found new ones.
+- **Coverage:** the data covers {df['camis'].nunique():,} coffee and tea shops in Manhattan,
+  with inspections from {first_date} to {last_date}. It is a snapshot, not live data.
+        """
+    )
 
 # ZIP code filter. It sits in the sidebar because it now controls every
 # section of the app: the grade table, the saved shops list, the violation
@@ -189,7 +230,7 @@ latest = latest_df.fillna({"building": ""})
 zips = selected_zipcodes
 grade = selected_grade
 
-# [LIST_COMP] IDENTIFY & EXPLAIN
+# [LIST_COMP] AUGMENT
 # AI wrote this to build the table rows for the selected zip codes and grade.
 # It loops through each shop in latest (one row per shop) and keeps only
 # shops whose zip code is in zips AND whose latest grade matches grade,
@@ -453,7 +494,13 @@ else:
     ]
 
 question2_df = filter_by_zip(question2_df, selected_zipcodes)
-st.caption(f"All inspections in {describe_area(selected_zipcodes)}.")
+st.caption(
+    f"{violation_choice} violations from every inspection on record in "
+    f"{describe_area(selected_zipcodes)}. These are counts of violations, not shops: "
+    "one inspection can cite several violations, and shops inspected more often "
+    "add more to the total. Critical violations are the ones most likely to make "
+    "people sick; Not Applicable rows are inspections where no violation applied."
+)
 
 if question2_df.empty:
     st.info(f"No {violation_choice.lower()} violations in {describe_area(selected_zipcodes)}.")
@@ -543,6 +590,11 @@ else:
 show_image("outdoor_seating.jpg", "Outdoor cafe seating with wooden stools on gravel")
 st.header("Location of Shops With Serious Violations")
 
+st.write(
+    "Use the slider to show only shops whose latest inspection score is at or above "
+    "a level. The default, 28, is where a C grade starts."
+)
+
 max_score = int(latest_df["score_clean"].max())
 score_limit = st.slider("Minimum Inspection Score", 0, max_score, 28)
 
@@ -628,7 +680,8 @@ if not map_points.empty:
     st.caption(
         ":green[●] Score 0–13 (A range) · :orange[●] 14–27 (B range) · "
         ":red[●] 28 or more (C range). Bigger dots mean higher (worse) scores. "
-        "Hover over a dot to see the shop."
+        "Hover over a dot to see the shop. Shops with no recorded location are not shown, "
+        "and a shop with no score yet counts as 0."
     )
 
 critical_count = 0
